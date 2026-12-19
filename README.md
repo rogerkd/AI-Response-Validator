@@ -1,6 +1,6 @@
 # Policy answer checker
 
-A small, dependency-free JavaScript checker that labels each sentence in an AI answer as `supported`, `partially_supported`, or `unsupported` against a policy text.
+A small, dependency-free JavaScript checker that splits answer sentences into simple claims and labels each as `supported`, `partially_supported`, `unsupported`, or `contradicted` against a policy text.
 
 ## Run
 
@@ -16,7 +16,7 @@ Or use `@path` to read either argument from a UTF-8 text file:
 node checker.mjs --reference @policy.txt --answer @answer.txt
 ```
 
-Output is JSON, one verdict for each answer sentence, including the words found and missing from the reference. Run the three authored examples as tests with:
+Output is JSON, one verdict per claim, including the best matching reference sentence as evidence and the words found and missing. Run the examples and behavior checks with:
 
 ```sh
 node --test
@@ -24,6 +24,6 @@ node --test
 
 ## How the checker works
 
-It lowercases and tokenizes text, drops a short list of common grammatical words, and compares distinct content words in each answer sentence with the reference. All terms found means `supported`; at least half means `partially_supported`; less than half means `unsupported`.
+The implementation separates claim splitting, evidence matching, and verdict assignment. It compares distinct content words in each claim with each reference sentence and returns the sentence with the strongest word overlap as evidence. At least 80% overlap means `supported`; 50–79% means `partially_supported`; less than 50% means `unsupported`. If a matching reference sentence and claim differ in a simple negation marker, it reports `contradicted`.
 
-This is intentionally a transparent baseline, not a semantic fact checker. It can mistake a contradiction such as “returns are not allowed” for support when the same words occur in the policy. It also misses paraphrases and does not check whether required policy facts were omitted. A useful next change would be adding negation and contradiction handling, then testing it with adversarial examples.
+This remains a transparent lexical baseline, not a semantic fact checker. Claim splitting only handles sentence boundaries and simple comma-plus-conjunction patterns. Negation detection is deliberately basic; it can flag a mismatch without understanding scope, and it does not detect numeric or other semantic contradictions. Paraphrases and omitted required facts are not checked.

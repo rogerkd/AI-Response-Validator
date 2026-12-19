@@ -5,21 +5,66 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const STOP_WORDS = new Set(`a an and are as at be by for from in is it of on or that the their this to we will with you your`.split(' '));
+const NEGATIONS = new Set(['not', 'never', 'no', 'cannot', "can't", "won't", "don't", "doesn't", "isn't", "aren't"]);
 
-function words(text) {
-  return new Set((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter(word => !STOP_WORDS.has(word)));
+function tokenize(text) {
+  return (text.toLowerCase().match(/[a-z0-9']+/g) ?? []);
+}
+
+function contentWords(text) {
+  return new Set(tokenize(text).filter(word => !STOP_WORDS.has(word) && !NEGATIONS.has(word)));
+}
+
+function hasNegation(text) {
+  return tokenize(text).some(word => NEGATIONS.has(word));
+}
+
+function splitClaims(answer) {
+  return answer.trim()
+    .split(/(?<=[.!?])\s+/)
+    .flatMap(sentence => sentence.split(/,\s*(?:and|but)\s+|\s+but\s+/i))
+    .map(claim => claim.trim().replace(/^[,;\s]+|[,;\s]+$/g, ''))
+    .filter(Boolean);
+}
+
+function matchEvidence(reference, claim) {
+  const terms = contentWords(claim);
+  let best = { ratio: 0, evidence: null, supportedTerms: [], unsupportedTerms: [...terms].sort(), contradicted: false };
+  for (const sentence of reference.split(/(?<=[.!?])\s+/).filter(Boolean)) {
+    const refTerms = contentWords(sentence);
+    const supportedTerms = [...terms].filter(word => refTerms.has(word)).sort();
+    const ratio = terms.size ? supportedTerms.length / terms.size : 0;
+    const contradicted = ratio >= 0.5 && hasNegation(sentence) !== hasNegation(claim);
+    if (ratio > best.ratio || (ratio === best.ratio && contradicted && !best.contradicted)) {
+      best = {
+        ratio,
+        evidence: ratio >= 0.5 ? sentence.trim() : null,
+        supportedTerms,
+        unsupportedTerms: [...terms].filter(word => !refTerms.has(word)).sort(),
+        contradicted,
+      };
+    }
+  }
+  return best;
+}
+
+function verdictFor(match) {
+  if (match.contradicted) return 'contradicted';
+  if (match.ratio >= 0.8) return 'supported';
+  if (match.ratio >= 0.5) return 'partially_supported';
+  return 'unsupported';
 }
 
 export function checkAnswer(reference, answer) {
-  const referenceWords = words(reference);
-  const claims = answer.trim().split(/(?<=[.!?])\s+/).filter(Boolean);
-  return claims.map(claim => {
-    const terms = words(claim);
-    const supportedTerms = [...terms].filter(word => referenceWords.has(word)).sort();
-    const unsupportedTerms = [...terms].filter(word => !referenceWords.has(word)).sort();
-    const ratio = terms.size ? supportedTerms.length / terms.size : 0;
-    const verdict = ratio === 1 && terms.size ? 'supported' : ratio >= 0.5 ? 'partially_supported' : 'unsupported';
-    return { claim, verdict, supported_terms: supportedTerms, unsupported_terms: unsupportedTerms };
+  return splitClaims(answer).map(claim => {
+    const match = matchEvidence(reference, claim);
+    return {
+      claim,
+      verdict: verdictFor(match),
+      evidence: match.evidence,
+      supported_terms: match.supportedTerms,
+      unsupported_terms: match.unsupportedTerms,
+    };
   });
 }
 
